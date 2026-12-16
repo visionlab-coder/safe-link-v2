@@ -38,6 +38,7 @@ export type V3ProfileSetupInput = {
   trade?: string;
   title?: string;
   siteCode?: string;
+  previousSiteId?: string;
   siteId?: string;
 };
 
@@ -119,6 +120,7 @@ export async function setupProfileV3(input: V3ProfileSetupInput): Promise<V3Curr
       ...(input.trade ? { trade: input.trade } : {}),
       ...(input.title ? { title: input.title } : {}),
       ...(input.siteCode ? { site_code: input.siteCode } : {}),
+      ...(input.previousSiteId ? { previous_site_id: input.previousSiteId } : {}),
       ...(input.siteId ? { site_id: input.siteId } : {}),
     }),
   });

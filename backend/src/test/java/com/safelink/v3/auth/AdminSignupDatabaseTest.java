@@ -15,6 +15,9 @@ import com.safelink.v3.audit.AuditService;
 import com.safelink.v3.domain.Role;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import java.util.List;
+import java.util.Set;
+import java.util.Map;
+import org.springframework.security.access.AccessDeniedException;
 import org.junit.jupiter.api.*;
 
 class AdminSignupDatabaseTest {
@@ -43,6 +46,7 @@ class AdminSignupDatabaseTest {
         assertEquals(List.of(new UserAccountRepository.SignupSite("2", "Fixture site")), users.adminSignupSites(1));
         assertThrows(IllegalArgumentException.class, () -> auth.registerDirectAdminSignup(
             "invalid@seowonenc.co.kr", "fixture-only-password", "Applicant", "ko", "HQ_ADMIN", 2L, "127.0.0.1"));
+        jdbc.sql("insert into sites(id,organization_id,name) values(4,1,'New site')").update();
         var audit = new AuditService(jdbc, json);
         var approvals = new AdminAccountController(users, new SiteGuard(audit), audit, jdbc);
         var master = users.createRootBootstrapAccount("root@seowonenc.co.kr", "MASTER", "ko", "fixture").toPrincipal();
@@ -66,6 +70,34 @@ class AdminSignupDatabaseTest {
             assertEquals(java.util.Set.of(role), session.roles());
             assertEquals(siteId == null ? java.util.Set.of() : java.util.Set.of(2L), session.siteIds());
             assertEquals(role == Role.HQ_ADMIN, session.hasAnyGlobalRole());
+            if (role == Role.HQ_ADMIN) continue;
+            var before = session;
+            assertEquals(2L,auth.profileDetails(before).activeSiteId());
+            assertEquals(List.of("2","4"), auth.profileSites(before).stream().map(UserAccountRepository.SignupSite::id).toList());
+            assertFalse(before.canAccessSite(4L));
+            for (String target : List.of("3","999")) {
+                assertThrows(AccessDeniedException.class, () -> tx.executeWithoutResult(status ->
+                    auth.updateOwnProfile(before,"Site Admin","ko",Map.of("previousSiteId","2","requestedSiteId",target),"localhost")));
+            }
+            var change = Map.of("previousSiteId","2","requestedSiteId","4","requestedSiteCode","Wrong",
+                "requestedSetupRole","root","requestedTitle","Manager");
+            var moved = tx.execute(status -> auth.updateOwnProfile(before,"Site Admin","ko",change,"localhost"));
+            assertEquals(Set.of(role),moved.roles());
+            assertEquals(Set.of(4L),moved.siteIds());
+            assertFalse(moved.canAccessSite(2L));
+            assertTrue(moved.canAccessSite(4L));
+            assertEquals("New site",auth.profileDetails(moved).siteCode());
+            var fresh = auth.authenticate(email,"fixture-only-password","127.0.0.1");
+            assertEquals(4L,auth.profileDetails(fresh).activeSiteId());
+            assertEquals(Set.of(4L),fresh.siteIds());
+            assertThrows(AccessDeniedException.class, () -> tx.executeWithoutResult(status ->
+                auth.updateOwnProfile(before,"Site Admin","ko",change,"localhost")));
+            assertThrows(AccessDeniedException.class, () -> tx.executeWithoutResult(status ->
+                auth.updateOwnProfile(fresh,"Site Admin","ko",change,"localhost")));
+            var back = tx.execute(status -> auth.updateOwnProfile(fresh,"Site Admin","ko",
+                Map.of("previousSiteId","4","requestedSiteId","2"),"localhost"));
+            assertEquals(Set.of(2L),back.siteIds());
+            assertEquals(Set.of(role),back.roles());
         }
         assertTrue(users.findPendingAdminSignupAccounts().isEmpty());
     }

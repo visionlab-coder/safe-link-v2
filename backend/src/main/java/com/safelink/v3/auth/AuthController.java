@@ -82,6 +82,11 @@ public class AuthController {
         return CurrentUserResponse.from(principal);
     }
 
+    @GetMapping("/profile-sites")
+    public Map<String, List<UserAccountRepository.SignupSite>> profileSites(@AuthenticationPrincipal SessionPrincipal actor) {
+        return Map.of("sites", authService.profileSites(actor));
+    }
+
     @GetMapping("/admin-signup/sites")
     public Map<String, List<UserAccountRepository.SignupSite>> adminSignupSites() {
         return Map.of("sites", authService.adminSignupSites());
@@ -249,6 +254,7 @@ public class AuthController {
         return Map.of(
             "requestedSetupRole", stringValue(request.get("setupRole")),
             "requestedSiteId", stringValue(request.get("site_id")),
+            "previousSiteId", stringValue(request.get("previous_site_id")),
             "requestedSiteCode", stringValue(request.get("site_code")),
             "requestedTitle", stringValue(request.get("title")),
             "requestedTrade", stringValue(request.get("trade")),

@@ -246,6 +246,7 @@ function AdminDashboardContent() {
         prefLang: string;
         title?: string;
         site_code?: string;
+        site_id?: string;
     } | null>(null);
     const [selectedLang, setSelectedLang] = useState<string | null>(null);
     const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
@@ -272,6 +273,7 @@ function AdminDashboardContent() {
                         display_name?: string | null;
                         title?: string | null;
                         site_code?: string | null;
+                        site_id?: string | null;
                     } | null;
                     v3?: { roles?: string[] };
                 };
@@ -296,6 +298,7 @@ function AdminDashboardContent() {
                     prefLang: finalLang,
                     title: data.profile.title ?? undefined,
                     site_code: data.profile.site_code ?? undefined,
+                    site_id: data.profile.site_id ?? undefined,
                 });
             } catch { /* RoleGuard 가 별도로 처리 */ }
         };
@@ -328,7 +331,7 @@ function AdminDashboardContent() {
     const feature = getFeatureUI(lang);
     const roleDisplay = currentUser ? ((t.roleLabel as any)[currentUser.role] || currentUser.role) : "Admin";
     const navigationAccess = getAccountNavigationAccess(currentUser?.roles);
-    const siteId = searchParams.get("site_id");
+    const siteId = searchParams.get("site_id") ?? currentUser?.site_id ?? null;
     const siteName = null;
 
     return (

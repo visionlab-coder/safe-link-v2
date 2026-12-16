@@ -234,10 +234,59 @@ public class UserAccountRepository {
             """;
 
     // The GitHub V047 schema predates private sites. Use their database guard whenever present.
-    private String signupSiteFilter() {
-        boolean scoped = jdbc.sql("select to_regclass('private_site_scopes') is not null")
+    // Only this profile picker can offer a transfer. Business-data selectors stay membership-scoped.
+    private String profileSitesSql() {
+        String sql = """
+        select id, name from sites s
+        where s.status='ACTIVE'
+          and s.organization_id = (
+            select origin.organization_id from sites origin
+            join site_memberships m on m.site_id=origin.id
+            where origin.id=:current and origin.status='ACTIVE' and m.user_id=:actor
+              and m.role=:role and m.status='ACTIVE'
+          )
+          and (s.id=:current or (
+            not exists(select from site_memberships prior where prior.user_id=:actor and prior.site_id=s.id)
+            and
+                      btrim(name) not in ('', '임시근로자 현장', '임시 테스트현장', 'QA 자동검증 현장 20260724')
+          ))
+        """;
+        if (!hasPrivateScopes()) return sql;
+        return sql + " and sqlink_site_scope_allows(:actor, s.id) and (s.id=:current or sqlink_site_scope_allows(null, s.id)) ";
+    }
+
+    public List<SignupSite> adminProfileSites(long user, Role role, long current) {
+        return jdbc.sql(profileSitesSql() + "order by name,id")
+            .param("actor",user).param("role",role.name()).param("current",current)
+            .query((rs, row) -> new SignupSite(rs.getString("id"), rs.getString("name"))).list();
+    }
+
+    public String saveAdminProfileSite(long user, Role role, long current, long target) {
+        var status = jdbc.sql("select account_status from users where id=:actor for update")
+            .param("actor", user).query(String.class).optional().orElse("");
+        if (!"ACTIVE".equals(status) || !rolesFor(user).equals(Set.of(role)) || !sitesFor(user).equals(Set.of(current)))
+            throw new org.springframework.security.access.AccessDeniedException("site_profile_stale");
+        String name = jdbc.sql(profileSitesSql() + "and s.id=:target for share")
+            .param("actor",user).param("role",role.name()).param("current",current).param("target",target)
+            .query((rs,row) -> rs.getString("name")).optional()
+            .orElseThrow(() -> new org.springframework.security.access.AccessDeniedException("site_profile_unavailable"));
+        if (current != target) {
+            int moved = jdbc.sql("""
+                update site_memberships set site_id=:target
+                where user_id=:actor and role=:role and site_id=:current and status='ACTIVE'
+                """).param("target",target).param("actor",user).param("role",role.name()).param("current",current).update();
+            if (moved != 1) throw new org.springframework.security.access.AccessDeniedException("site_profile_stale");
+        }
+        return name;
+    }
+
+    private boolean hasPrivateScopes() {
+        return jdbc.sql("select to_regclass('private_site_scopes') is not null")
             .query(Boolean.class).single();
-        return scoped ? SIGNUP_SITE_FILTER + " and sqlink_site_scope_allows(null, id)" : SIGNUP_SITE_FILTER;
+    }
+
+    private String signupSiteFilter() {
+        return hasPrivateScopes() ? SIGNUP_SITE_FILTER + " and sqlink_site_scope_allows(null, id)" : SIGNUP_SITE_FILTER;
     }
 
     public List<SignupSite> adminSignupSites(long organizationId) {

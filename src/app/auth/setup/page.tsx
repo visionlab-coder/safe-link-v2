@@ -18,6 +18,7 @@ import type { V3Role } from "@/lib/v3-role-contract";
 import { persistDisplayLanguage, useDisplayLanguage } from "@/hooks/useDisplayLanguage";
 import { setupUI as getT, setupLanguage, SETUP_TRADES as TRADES, displaySetupTrade, findSetupTrade } from "@/lib/profile-setup-ui";
 
+const siteNameOrder = new Intl.Collator("ko-KR", { numeric: true });
 type RoleKey = SetupRoleKey | "";
 type ColorKey = "blue" | "amber" | "green" | "purple" | "indigo";
 type Step = 1 | 2 | 3;
@@ -142,7 +143,7 @@ function SetupContent() {
 
   const language = setupLanguage(displayLanguage);
   const t = getT(language);
-  const initSiteId = searchParams.get("site_id") || "";
+  const [previousSiteId, setPreviousSiteId] = useState("");
 
   const [step, setStep] = useState<Step>(1);
   const [loading, setLoading] = useState(false);
@@ -157,9 +158,10 @@ function SetupContent() {
   const [phone, setPhone] = useState("");
   const [trade, setTrade] = useState("");
   const [title, setTitle] = useState("");
-  const [siteCode, setSiteCode] = useState(initSiteId);
   const [selectedSiteId, setSelectedSiteId] = useState("");
   const [siteList, setSiteList] = useState<SiteOption[]>([]);
+  const [sitesLoading, setSitesLoading] = useState(true);
+  const [siteRetry, setSiteRetry] = useState(0);
   const [adminExists] = useState(false);
   const [isEditMode] = useState(false);
   const [isMasterEmail, setIsMasterEmail] = useState(false);
@@ -183,12 +185,9 @@ function SetupContent() {
         setTitle(saved.title || "");
         setTrade(saved.trade || "");
         setPhone(saved.phoneNumber || "");
-        setSiteCode(saved.siteCode || "");
-        if (saved.activeSiteId != null) setSelectedSiteId(String(saved.activeSiteId));
       }
-      if (user.roles.length === 1 && user.roles[0] === "WORKER" && saved?.activeSiteId == null && user.siteIds.length === 1) {
-        setSelectedSiteId(String(user.siteIds[0]));
-      }
+      const defaultSite = saved?.activeSiteId ?? (user.siteIds.length === 1 ? user.siteIds[0] : null);
+      setSelectedSiteId(defaultSite == null ? "" : String(defaultSite));
       const hasRoot = user.roles.includes("ROOT");
       const hasHq = user.roles.includes("HQ_ADMIN");
       setIsMasterEmail(hasRoot);
@@ -196,35 +195,46 @@ function SetupContent() {
 
       if (hasRoot) setRole("root");
       else if (hasHq) setRole("hq_officer");
+      else if (user.roles.includes("SITE_ADMIN")) setRole("site_manager");
+      else if (user.roles.includes("SAFETY_MANAGER")) setRole("safety_officer");
+      else if (user.roles.includes("VIEWER")) setRole("viewer");
       else setRole(getInitialSetupRole(searchParams.get("role")));
+      if (user.roles.length === 1 && ["SITE_ADMIN", "SAFETY_MANAGER", "VIEWER"].includes(user.roles[0]) && user.siteIds.length === 1) {
+        setPreviousSiteId(String(user.siteIds[0]));
+      }
     };
     init();
   }, [router, searchParams]);
 
   useEffect(() => {
+    const controller = new AbortController();
     const loadSites = async () => {
+      setSitesLoading(true);
       try {
-        const res = await fetch("/api/sites/options", { cache: "no-store", credentials: "include" });
-        if (!res.ok) return;
+        const url = previousSiteId ? "/api/sites/options?profile=1" : "/api/sites/options";
+        const res = await fetch(url, { cache: "no-store", credentials: "include", signal: controller.signal });
+        if (!res.ok) throw new Error("sites_unavailable");
         const data = (await res.json()) as { sites?: SiteOption[] };
-        if (Array.isArray(data.sites)) setSiteList(data.sites);
+        if (!controller.signal.aborted && Array.isArray(data.sites)) {
+          setSiteList([...data.sites].sort((a, b) => siteNameOrder.compare(a.name, b.name)));
+        }
       } catch {
-        setSiteList([]);
+        if (!controller.signal.aborted) setSiteList([]);
+      } finally {
+        if (!controller.signal.aborted) setSitesLoading(false);
       }
     };
     loadSites();
-  }, []);
+    return () => controller.abort();
+  }, [previousSiteId, siteRetry]);
 
-  const isAdminSiteRole = role === "site_manager" || role === "safety_officer" || role === "gongmu";
+  const selectedSite = siteList.find(site => site.id === selectedSiteId);
+  const viewerLabel = language === "ko" ? "조회 전용" : "View only";
+  const isAdminSiteRole = role === "site_manager" || role === "safety_officer" || role === "gongmu" || role === "viewer";
   const canProceedStep1 = () => Boolean(identityReady && role);
   const canProceedStep2 = () => {
-    if (isWorkerAccount && role === "worker" && !siteList.some(site => site.id === selectedSiteId)) return false;
-    if (isBirthDateWorker && role === "worker") return siteList.some(site => site.id === selectedSiteId);
-    if (role === "worker" && (!trade || (!isWorkerAccount && !siteCode))) return false;
-    if (isAdminSiteRole) {
-      if (!title) return false;
-      return siteList.length > 0 ? Boolean(selectedSiteId) : Boolean(siteCode);
-    }
+    if (role === "worker") return Boolean(selectedSite && (isBirthDateWorker || trade));
+    if (isAdminSiteRole) return Boolean(selectedSite && title.trim());
     if ((role === "root" || role === "hq_officer") && !title) return false;
     return true;
   };
@@ -249,7 +259,7 @@ function SetupContent() {
       alert(t.err);
       return;
     }
-    if (isWorkerAccount && role === "worker" && !siteList.some(site => site.id === selectedSiteId)) {
+    if ((role === "worker" || isAdminSiteRole) && !selectedSite) {
       alert(t.err);
       return;
     }
@@ -260,7 +270,6 @@ function SetupContent() {
 
     setLoading(true);
     try {
-      const resolvedSiteId = selectedSiteId || (/^\d+$/.test(initSiteId) ? initSiteId : "");
       const user = await setupProfileV3({
         setupRole: role,
         displayName: finalName,
@@ -268,8 +277,9 @@ function SetupContent() {
         phoneNumber: phone.trim() || undefined,
         trade: trade.trim() || undefined,
         title: title.trim() || undefined,
-        siteCode: (isWorkerAccount ? siteList.find(site => site.id === resolvedSiteId)?.name : siteCode.trim()) || undefined,
-        siteId: resolvedSiteId || undefined,
+        siteCode: selectedSite?.name,
+        siteId: selectedSite?.id,
+        previousSiteId: previousSiteId || undefined,
       });
 
       if (rememberMe) {
@@ -292,7 +302,7 @@ function SetupContent() {
     }
   }, [
     adminExists,
-    initSiteId,
+    previousSiteId,
     isAdminSiteRole,
     isEditMode,
     isHQAuthorized,
@@ -300,14 +310,12 @@ function SetupContent() {
     identityReady,
     isBirthDateWorker,
     isWorkerAccount,
-    siteList,
+    selectedSite,
     language,
     name,
     phone,
     rememberMe,
     role,
-    selectedSiteId,
-    siteCode,
     t.adminLimit,
     t.adminAccountWorker,
     t.err,
@@ -321,6 +329,7 @@ function SetupContent() {
     ...(isHQAuthorized ? [{ key: "hq_officer" as RoleKey, emoji: "🏢", color: "indigo" as ColorKey, glow: "rgba(99,102,241,0.35)" }] : []),
     { key: "site_manager", emoji: "🏗️", color: "blue", glow: "rgba(59,130,246,0.35)" },
     { key: "safety_officer", emoji: "🦺", color: "amber", glow: "rgba(245,158,11,0.35)" },
+    ...(role === "viewer" ? [{ key: "viewer" as RoleKey, emoji: "👁️", color: "indigo" as ColorKey, glow: "rgba(99,102,241,0.35)" }] : []),
     { key: "gongmu", emoji: "📋", color: "indigo", glow: "rgba(99,102,241,0.35)" },
     { key: "worker", emoji: "👷", color: "green", glow: "rgba(34,197,94,0.35)" },
   ];
@@ -370,7 +379,7 @@ function SetupContent() {
                       const isLocked = key === "site_manager" && adminExists && role !== "site_manager";
                       const isSelected = role === key;
                       const isForbidden = key === "worker" && (isMasterEmail || isHQAuthorized);
-                      const isDisabled = isLocked || (isEditMode && !isSelected && key !== "root") || isForbidden;
+                      const isDisabled = Boolean(previousSiteId && !isSelected) || isLocked || (isEditMode && !isSelected && key !== "root") || isForbidden;
                       const c = colorMap[color];
                       return (
                         <button
@@ -401,7 +410,7 @@ function SetupContent() {
                             {isLocked && <span className="text-[8px] font-black uppercase" style={{ color:"#334155" }}>{t.alreadySet}</span>}
                           </div>
                           <span className="block text-[11px] font-black" style={{ color: isSelected ? c.text : "#64748B" }}>
-                            {t[key as string] || key}
+                            {key === "viewer" ? viewerLabel : t[key as string] || key}
                           </span>
                           <p className="mt-0.5 text-[9px] leading-tight" style={{ color:"#64748B" }}>
                             {t[`${key as string}_desc`]}
@@ -471,51 +480,31 @@ function SetupContent() {
                   className="flex flex-col gap-4"
                 >
                   <div>
-                    <label className="mb-1.5 block text-[10px] font-black uppercase tracking-widest" style={{ color:"#475569" }}>
-                      {isWorkerAccount || ((isAdminSiteRole || isMasterEmail || isHQAuthorized) && siteList.length > 0)
-                        ? t.selectSite
-                        : t.siteTitle}
+                    <label htmlFor="profile-site" className="mb-1.5 block text-[10px] font-black uppercase tracking-widest" style={{ color:"#475569" }}>
+                      {t.selectSite}
                     </label>
-                    {isWorkerAccount || ((isAdminSiteRole || isMasterEmail || isHQAuthorized) && siteList.length > 0) ? (
-                      <>
-                        <div style={fieldBox}>
-                          <select
-                            value={selectedSiteId}
-                            onChange={(event) => {
-                              const id = event.target.value;
-                              setSelectedSiteId(id);
-                              const found = siteList.find((site) => site.id === id);
-                              setSiteCode(found?.name ?? "");
-                            }}
-                            className="w-full appearance-none bg-transparent px-4 py-3.5 text-sm text-slate-800 outline-none"
-                            style={{ color: selectedSiteId ? "#1e293b" : "#64748b" }}
-                          >
-                            <option value="" style={{ background:"#fff" }}>
-                              {t.sitePrompt}
-                            </option>
-                            {siteList.map((site) => (
-                              <option key={site.id} value={site.id} style={{ background:"#fff" }}>
-                                {site.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        {selectedSiteId && (
-                          <p className="ml-1 mt-1.5 text-[10px]" style={{ color:"#22C55E" }}>
-                            ✓ {t.siteSelected}
-                          </p>
-                        )}
-                      </>
-                    ) : (
-                      <div style={fieldBox}>
-                        <input
-                          type="text"
-                          placeholder={t.siteTitle}
-                          value={siteCode}
-                          onChange={(event) => setSiteCode(event.target.value)}
-                          className="w-full bg-transparent px-4 py-3.5 text-sm text-slate-800 outline-none placeholder:text-slate-400"
-                        />
-                      </div>
+                    <div style={fieldBox}>
+                      <select id="profile-site" value={selectedSite?.id ?? ""}
+                        disabled={sitesLoading || !siteList.length}
+                        aria-busy={sitesLoading}
+                        onChange={event => setSelectedSiteId(event.target.value)}
+                        className="w-full bg-transparent px-4 py-3.5 text-sm text-slate-800 outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+                        <option value="" disabled={Boolean(previousSiteId)}>{t.sitePrompt}</option>
+                        {siteList.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
+                      </select>
+                    </div>
+                    {!sitesLoading && !siteList.length && (
+                      <button type="button" onClick={() => setSiteRetry(n => n + 1)}
+                        className="mt-2 text-xs font-bold text-blue-700 underline">
+                        {language === "ko" ? "현장 목록 다시 불러오기" : "Reload site list"}
+                      </button>
+                    )}
+                    {selectedSite && (
+                      <p role="status" className="ml-1 mt-1.5 text-xs text-emerald-700">
+                        {previousSiteId && previousSiteId !== selectedSite.id
+                          ? (language === "ko" ? "저장하면 기존 현장 대신 선택한 현장에 연결됩니다." : "Saving will move you from your current site to this site.")
+                          : `✓ ${t.siteSelected}`}
+                      </p>
                     )}
                   </div>
 
@@ -629,7 +618,7 @@ function SetupContent() {
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-black text-slate-800">{name || "—"}</p>
                       <p className="mt-0.5 truncate text-[11px]" style={{ color:"#64748B" }}>
-                        {t[role as string] || role} · {siteCode || "—"}
+                        {role === "viewer" ? viewerLabel : t[role as string] || role} · {selectedSite?.name || "—"}
                       </p>
                       {role === "worker" && trade && (
                         <span className="mt-1 inline-block rounded-lg px-2 py-0.5 text-[10px] font-bold" style={{ background:"rgba(59,130,246,0.12)", color:"#93C5FD", border:"1px solid rgba(59,130,246,0.2)" }}>

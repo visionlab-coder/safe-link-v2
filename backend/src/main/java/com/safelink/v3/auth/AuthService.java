@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -28,6 +29,20 @@ public class AuthService {
     private long signupOrganization() {
         // Existing single-company installations use organization 1 without ERP configuration.
         return signupOrganizationId > 0 ? signupOrganizationId : 1L;
+    }
+
+    private static Role siteProfileRole(SessionPrincipal actor) {
+        if (actor == null || actor.roles().size() != 1 || actor.siteIds().size() != 1)
+            throw new AccessDeniedException("site_profile_unavailable");
+        Role role = actor.roles().iterator().next();
+        if (role != Role.SITE_ADMIN && role != Role.SAFETY_MANAGER && role != Role.VIEWER)
+            throw new AccessDeniedException("site_profile_unavailable");
+        return role;
+    }
+
+    public List<UserAccountRepository.SignupSite> profileSites(SessionPrincipal actor) {
+        Role role = siteProfileRole(actor);
+        return users.adminProfileSites(actor.userId(), role, actor.siteIds().iterator().next());
     }
 
     public List<UserAccountRepository.SignupSite> adminSignupSites() {
@@ -137,13 +152,25 @@ public class AuthService {
             ? requireDisplayName(displayName) : EnglishName.require(displayName);
         String resolvedLanguage = resolvePreferredLanguage(preferredLanguage);
         String requestedSite = requestedProfile.getOrDefault("requestedSiteId", "").trim();
+        String previousSite = requestedProfile.getOrDefault("previousSiteId", "").trim();
+        String siteCode = requestedProfile.getOrDefault("requestedSiteCode", "").trim();
         Long activeSiteId = null;
         if (!requestedSite.isBlank()) {
             try { activeSiteId = Long.valueOf(requestedSite); }
             catch (NumberFormatException ex) { throw new IllegalArgumentException("site_id_invalid"); }
             if (activeSiteId <= 0) throw new IllegalArgumentException("site_id_invalid");
             boolean selfServiceWorker = principal.roles().equals(Set.of(Role.WORKER));
-            if (!selfServiceWorker && !principal.hasAnyGlobalRole() && !principal.siteIds().contains(activeSiteId)) {
+            if (!previousSite.isBlank()) {
+                Role role = siteProfileRole(principal);
+                long current = principal.siteIds().iterator().next();
+                if (!previousSite.equals(Long.toString(current))) throw new AccessDeniedException("site_profile_stale");
+                siteCode = users.saveAdminProfileSite(principal.userId(), role, current, activeSiteId);
+                if (current != activeSiteId) {
+                    audit.record(principal.userId(), activeSiteId, "admin.site.change", "user",
+                        String.valueOf(principal.userId()), "ALLOWED", "self_selected_active_site",
+                        Map.of("previousSiteId", current, "newSiteId", activeSiteId, "role", role.name()));
+                }
+            } else if (!selfServiceWorker && !principal.hasAnyGlobalRole() && !principal.siteIds().contains(activeSiteId)) {
                 throw new org.springframework.security.access.AccessDeniedException("cross_site_access_denied");
             }
             users.assertActiveSite(activeSiteId);
@@ -161,7 +188,7 @@ public class AuthService {
             requestedProfile.getOrDefault("requestedTitle", "").trim(),
             requestedProfile.getOrDefault("requestedTrade", "").trim(),
             requestedProfile.getOrDefault("requestedPhone", "").trim(),
-            requestedProfile.getOrDefault("requestedSiteCode", "").trim());
+            siteCode);
         audit.record(
             principal.userId(),
             null,
@@ -173,7 +200,8 @@ public class AuthService {
             Map.of(
                 "ip", ipAddress,
                 "roleAssignment", "server_controlled",
-                "siteAssignment", principal.roles().equals(Set.of(Role.WORKER)) && activeSiteId != null
+                "siteAssignment", !previousSite.isEmpty() && activeSiteId != null ? "admin_profile_site" :
+                    principal.roles().equals(Set.of(Role.WORKER)) && activeSiteId != null
                     ? "worker_self_selected_active_site" : "authorized_active_site_only",
                 "requestedProfile", requestedProfile.toString()
             )
@@ -191,8 +219,10 @@ public class AuthService {
 
     public UserAccountRepository.ProfileDetails profileDetails(SessionPrincipal principal) {
         var details = users.findProfileDetails(principal.userId());
-        if (details == null) return new UserAccountRepository.ProfileDetails(null, "", "", "", "");
+        if (details == null) details = new UserAccountRepository.ProfileDetails(null, "", "", "", "");
         Long site = details.activeSiteId();
+        if (site == null && !principal.hasAnyGlobalRole() && principal.siteIds().size() == 1)
+            site = principal.siteIds().iterator().next();
         if (site != null) {
             if (!principal.hasAnyGlobalRole() && !principal.siteIds().contains(site)) site = null;
             else {

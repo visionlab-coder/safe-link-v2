@@ -3,6 +3,7 @@ import { normalizeToV3Role, type V3Role } from "./v3-role-contract";
 export type SetupRoleKey =
   | "site_manager"
   | "safety_officer"
+  | "viewer"
   | "team_leader"   // 🆕 공종별 팀장 (철근·거푸집·콘크리트·마감·설비 등)
   | "gongmu"
   | "worker"
@@ -50,6 +51,7 @@ export const ROLE_HIERARCHY: Record<ProfileRole, number> = {
 export const SETUP_ROLE_TO_PROFILE_ROLE: Record<SetupRoleKey, ProfileRole> = {
   site_manager: "SITE_ADMIN",
   safety_officer: "SAFETY_MANAGER",
+  viewer: "VIEWER",
   team_leader: "SAFETY_MANAGER",
   gongmu: "SITE_ADMIN",
   worker: "WORKER",

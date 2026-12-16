@@ -13,7 +13,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   let upstream: Response;
   try {
-    upstream = await fetch(`${SAFE_LINK_V3_API_BASE_URL}/api/v1/sites/options`, {
+    const path = req.nextUrl.searchParams.get("profile") === "1" ? "auth/profile-sites" : "sites/options";
+    upstream = await fetch(`${SAFE_LINK_V3_API_BASE_URL}/api/v1/${path}`, {
       headers: { cookie },
       cache: "no-store",
     });
