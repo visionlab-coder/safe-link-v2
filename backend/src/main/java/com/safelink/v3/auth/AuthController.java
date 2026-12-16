@@ -38,7 +38,6 @@ public class AuthController {
         "roles",
         "site",
         "sites",
-        "siteid",
         "siteids",
         "accountstatus",
         "isadmin",
@@ -83,17 +82,28 @@ public class AuthController {
         return CurrentUserResponse.from(principal);
     }
 
+    @GetMapping("/admin-signup/sites")
+    public Map<String, List<UserAccountRepository.SignupSite>> adminSignupSites() {
+        return Map.of("sites", authService.adminSignupSites());
+    }
+
     @PostMapping("/admin-signup")
     public ResponseEntity<AdminSignupResponse> adminSignup(
         @RequestBody Map<String, Object> request,
         HttpServletRequest servletRequest
     ) {
         rejectAdminSignupRoleFields(request);
+        String siteId = stringValue(request.get("site_id"));
+        if (request.get("site_id") != null && !siteId.matches("[1-9][0-9]{0,17}")) {
+            throw new IllegalArgumentException("signup_site_unavailable");
+        }
         var signup = authService.registerDirectAdminSignup(
             cleanEmail(request.get("email")),
             stringValue(request.get("password")),
             stringValue(request.get("display_name")),
             cleanLanguage(stringValue(request.get("preferred_lang"))),
+            stringValue(request.get("site_role")),
+            siteId.isEmpty() ? null : Long.valueOf(siteId),
             clientIp(servletRequest)
         );
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(AdminSignupResponse.from(signup));

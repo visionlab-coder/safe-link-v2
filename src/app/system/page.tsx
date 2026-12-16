@@ -116,6 +116,8 @@ type PendingAdminAccount = {
     displayName: string | null;
     preferredLanguage: string | null;
     accountStatus: string;
+    requestedRole?: PendingAdminRole | null;
+    requestedSiteId?: string | null;
 };
 
 type PendingAdminDraft = {
@@ -500,7 +502,10 @@ export default function SystemAdminPage() {
             setApprovalDrafts((current) => {
                 const next: Record<number, PendingAdminDraft> = {};
                 accounts.forEach((account) => {
-                    next[account.id] = current[account.id] ?? { ...DEFAULT_PENDING_ADMIN_DRAFT };
+                    const role = account.requestedRole;
+                    next[account.id] = current[account.id] ?? (role && ADMIN_APPROVAL_ROLES.includes(role)
+                        ? { role, siteId: role === "HQ_ADMIN" ? "" : account.requestedSiteId ?? "" }
+                        : { ...DEFAULT_PENDING_ADMIN_DRAFT });
                 });
                 return next;
             });

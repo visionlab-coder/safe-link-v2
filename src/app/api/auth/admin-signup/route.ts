@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { handleMobilePreflight } from "@/utils/auth/mobile-cors";
 import { checkAdminSignupLimit } from "@/utils/rate-limit";
+import { ADMIN_SIGNUP_ROLES } from "@/lib/v3-role-contract";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,6 @@ const FORBIDDEN_ADMIN_SIGNUP_FIELDS = new Set([
   "roles",
   "site",
   "sites",
-  "siteid",
   "siteids",
   "accountstatus",
   "isadmin",
@@ -61,6 +61,21 @@ export async function OPTIONS(req: NextRequest) {
   return handleMobilePreflight(req) ?? new NextResponse(null, { status: 405 });
 }
 
+export async function GET(): Promise<NextResponse> {
+  try {
+    const response = await fetch(`${SAFE_LINK_V3_API_BASE_URL}/api/v1/auth/admin-signup/sites`, {
+      cache: "no-store", signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return backendUnavailableResponse();
+    const { sites } = await response.json();
+    if (!Array.isArray(sites)) return backendUnavailableResponse();
+    return NextResponse.json({ sites: sites.map(({ id, name }) => ({ id, name })) },
+      { headers: { "Cache-Control": "no-store" } });
+  } catch {
+    return backendUnavailableResponse();
+  }
+}
+
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const ip =
     req.headers.get("x-forwarded-for")?.split(",")[0].trim() ??
@@ -77,6 +92,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   if (hasForbiddenField(body)) {
     return NextResponse.json({ error: "admin_signup_role_fields_not_allowed" }, { status: 400 });
+  }
+  if (!ADMIN_SIGNUP_ROLES.some(role => role === body.site_role)) {
+    return NextResponse.json({ error: "signup_role_invalid" }, { status: 400 });
+  }
+  if (body.site_role === "HQ_ADMIN" ? body.site_id != null :
+    typeof body.site_id !== "string" || !/^[1-9]\d{0,17}$/.test(body.site_id)) {
+    return NextResponse.json({ error: "signup_site_unavailable" }, { status: 400 });
   }
 
   const email = String(body.email ?? "").trim().toLowerCase();
@@ -132,6 +154,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       body: JSON.stringify({
         email,
         password,
+        site_id: body.site_id,
+        site_role: body.site_role,
         preferred_lang: preferredLang,
         ...(displayName ? { display_name: displayName } : {}),
       }),

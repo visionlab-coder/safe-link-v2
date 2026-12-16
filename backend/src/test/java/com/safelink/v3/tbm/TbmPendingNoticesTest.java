@@ -105,6 +105,22 @@ class TbmPendingNoticesTest {
         return repository.createPublished(site, 10L, "TEST", "TEXT", null, "SUMMARY", List.of("철근", "정리"));
     }
 
+    @Test void viewerReadsAllSiteTradesAndAcknowledgementsButCannotPublishOrReadOtherSites() {
+        var viewer = new SessionPrincipal(12L, null, "Viewer", Set.of(Role.VIEWER), Set.of(2L));
+        var form = repository.createPublished(2L, 10L, "A", "A", null, null, List.of("알폼"));
+        var rebar = repository.createPublished(2L, 10L, "B", "B", null, null, List.of("철근"));
+        var outside = notice(3);
+        repository.acknowledge(form.id(), 11L, 2L, null);
+        var date = LocalDate.now(ZoneId.of("Asia/Seoul")).toString();
+        assertThat(controller.notices(viewer, "2", date, 100).tbms()).extracting(TbmController.CompatNoticeResponse::id)
+            .containsExactlyInAnyOrder(form.id().toString(), rebar.id().toString());
+        assertThat(controller.acks(viewer, form.id().toString()).acks()).hasSize(1);
+        assertThatThrownBy(() -> controller.notices(viewer, "3", date, 100)).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> controller.acks(viewer, outside.id().toString())).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> controller.broadcast(viewer, null, new TbmController.BroadcastRequest("TEXT", "2", "TEST")))
+            .isInstanceOf(AccessDeniedException.class);
+    }
+
     @Test void excludesOnlyOwnSignedNoticesAndOtherSitesAndUnpublished() {
         var signed = notice(2);
         var otherSigned = notice(2);

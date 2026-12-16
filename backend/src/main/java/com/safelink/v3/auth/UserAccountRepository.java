@@ -224,6 +224,36 @@ public class UserAccountRepository {
         }
     }
 
+    public record SignupSite(String id, String name) {}
+
+    // The signup picker and the transactional recheck share exactly the same scope.
+    private static final String SIGNUP_SITE_FILTER = """
+            from sites
+            where organization_id = :org and status = 'ACTIVE'
+              and btrim(name) not in ('', '임시근로자 현장', '임시 테스트현장', 'QA 자동검증 현장 20260724')
+            """;
+
+    // The GitHub V047 schema predates private sites. Use their database guard whenever present.
+    private String signupSiteFilter() {
+        boolean scoped = jdbc.sql("select to_regclass('private_site_scopes') is not null")
+            .query(Boolean.class).single();
+        return scoped ? SIGNUP_SITE_FILTER + " and sqlink_site_scope_allows(null, id)" : SIGNUP_SITE_FILTER;
+    }
+
+    public List<SignupSite> adminSignupSites(long organizationId) {
+        return jdbc.sql("select id, name " + signupSiteFilter() + " order by name, id")
+            .param("org", organizationId)
+            .query((rs, row) -> new SignupSite(rs.getString("id"), rs.getString("name")))
+            .list();
+    }
+
+    public void requireAdminSignupSite(long organizationId, long siteId) {
+        if (jdbc.sql("select id " + signupSiteFilter() + " and id = :id for share")
+            .param("org", organizationId).param("id", siteId).query(Long.class).optional().isEmpty()) {
+            throw new IllegalArgumentException("signup_site_unavailable");
+        }
+    }
+
     public UserAccount createPendingAdminSignupAccount(
         String email,
         String displayName,
@@ -288,7 +318,7 @@ public class UserAccountRepository {
     }
 
     public UserAccount approvePendingAdminAccount(Long userId, Role role, Long siteId, Long approvedBy) {
-        jdbc.sql("""
+        int activated = jdbc.sql("""
                 update users
                 set account_status = 'ACTIVE'
                 where id = :userId
@@ -296,6 +326,7 @@ public class UserAccountRepository {
             """)
             .param("userId", userId)
             .update();
+        if (activated != 1) throw new IllegalArgumentException("account_not_pending");
 
         jdbc.sql("""
                 insert into user_roles(user_id, role, granted_by)
@@ -339,25 +370,29 @@ public class UserAccountRepository {
         }
     }
 
-    public List<UserAccount> findPendingAdminSignupAccounts() {
+    public record PendingSignup(Long id, String email, String displayName, String preferredLanguage,
+                                String accountStatus, String requestedRole, String requestedSiteId) {}
+
+    public List<PendingSignup> findPendingAdminSignupAccounts() {
+        // Suggestions only. Legacy and invited accounts without a recorded request still appear.
         return jdbc.sql("""
-                select u.id, u.email, u.display_name, u.preferred_language, u.account_status, c.password_hash
+                select u.id, u.email, u.display_name, u.preferred_language, u.account_status,
+                       application.requested_role, application.site_id
                 from users u
                 join user_credentials c on c.user_id = u.id
-                where u.account_status = 'PENDING'
-                  and u.email is not null
+                left join lateral (
+                    select a.metadata->>'signupRole' as requested_role, a.site_id
+                    from audit_logs a
+                    where a.actor_user_id = u.id and a.action = 'auth.admin_signup'
+                      and a.decision = 'ALLOWED' and a.reason = 'pending_approval'
+                    order by a.occurred_at desc, a.id desc limit 1
+                ) application on true
+                where u.account_status = 'PENDING' and u.email is not null
                 order by u.created_at, u.id
             """)
-            .query((rs, rowNum) -> new UserAccount(
-                rs.getLong("id"),
-                rs.getString("email"),
-                rs.getString("display_name"),
-                rs.getString("preferred_language"),
-                rs.getString("account_status"),
-                rs.getString("password_hash"),
-                rolesFor(rs.getLong("id")),
-                sitesFor(rs.getLong("id"))
-            ))
+            .query((rs, rowNum) -> new PendingSignup(rs.getLong("id"), rs.getString("email"),
+                rs.getString("display_name"), rs.getString("preferred_language"), rs.getString("account_status"),
+                rs.getString("requested_role"), rs.getString("site_id")))
             .list();
     }
 

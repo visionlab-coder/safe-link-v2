@@ -23,9 +23,9 @@ class PasswordLengthPolicyTest {
         when(encoder.encode(TEN)).thenReturn("hash");
         when(users.createPendingAdminSignupAccount("test@seowonenc.co.kr", "TEST", "ko", "hash"))
             .thenReturn(new UserAccount(1L,"test@seowonenc.co.kr","TEST","PENDING","hash",Set.of(),Set.of()));
-        assertThatThrownBy(() -> service.registerDirectAdminSignup("test@seowonenc.co.kr",NINE,"TEST","ko","test"))
+        assertThatThrownBy(() -> service.registerDirectAdminSignup("test@seowonenc.co.kr",NINE,"TEST","ko","VIEWER",2L,"test"))
             .hasMessage("password_min_length");
-        assertThat(service.registerDirectAdminSignup("test@seowonenc.co.kr",TEN,"TEST","ko","test").approvalRequired()).isTrue();
+        assertThat(service.registerDirectAdminSignup("test@seowonenc.co.kr",TEN,"TEST","ko","VIEWER",2L,"test").approvalRequired()).isTrue();
     }
 
     @Test void invitationAcceptsTenAndRejectsNine() {

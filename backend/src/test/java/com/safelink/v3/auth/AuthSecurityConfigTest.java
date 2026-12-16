@@ -78,12 +78,13 @@ class AuthSecurityConfigTest {
             eq("password1234"),
             eq(""),
             eq("ko"),
+            eq("VIEWER"), eq(2L),
             any()
         )).thenReturn(signup);
 
         mockMvc.perform(post("/api/v1/auth/admin-signup")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\":\"csrf-admin@seowonenc.co.kr\",\"password\":\"password1234\",\"preferred_lang\":\"ko\"}"))
+                .content("{\"email\":\"csrf-admin@seowonenc.co.kr\",\"password\":\"password1234\",\"preferred_lang\":\"ko\",\"site_role\":\"VIEWER\",\"site_id\":2}"))
             .andExpect(status().isAccepted())
             .andExpect(jsonPath("$.id").value(77))
             .andExpect(jsonPath("$.accountStatus").value("PENDING"))

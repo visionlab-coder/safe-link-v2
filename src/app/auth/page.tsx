@@ -14,7 +14,8 @@ import { getT } from "./translations";
 import BrandLogo from "@/components/BrandLogo";
 import { getDefaultRouteForProfileRole, type ProfileRole } from "@/lib/roles";
 import { adminSignupV3, getV3CurrentUser, loginV3, logoutV3, quickLoginWorkerV3 } from "@/lib/v3-auth";
-import type { V3Role } from "@/lib/v3-role-contract";
+import { ADMIN_SIGNUP_ROLES, V3_ROLE_LABELS, type AdminSignupRole, type V3Role } from "@/lib/v3-role-contract";
+import { setupUI } from "@/lib/profile-setup-ui";
 import { persistDisplayLanguage, readDisplayLanguage } from "@/hooks/useDisplayLanguage";
 
 type AuthNotice = "retry" | "network" | "workerNotFound" | "signupPending" | "multipleSites" | "nfcHint";
@@ -166,6 +167,19 @@ const EMAIL_LABELS: Record<string, string> = {
   ko: "이메일", vi: "Email", zh: "电子邮件", th: "อีเมล", uz: "Email", ph: "Email", km: "អ៊ីមែល", id: "Email", mn: "Имэйл", my: "အီးမေးလ်", ne: "इमेल", bn: "ইমেইল", kk: "Электрондық пошта", ru: "Электронная почта", en: "Email", jp: "メールアドレス", fr: "E-mail", es: "Correo electrónico", ar: "البريد الإلكتروني", hi: "ईमेल",
 };
 
+const SIGNUP_EMAIL_HINTS: Record<string, string> = {
+  ko: "이메일 (@seowonenc.co.kr만 가능)", en: "Email (@seowonenc.co.kr only)",
+  vi: "Chỉ @seowonenc.co.kr", zh: "仅限 @seowonenc.co.kr 邮箱",
+  th: "เฉพาะ @seowonenc.co.kr", uz: "Faqat @seowonenc.co.kr",
+  ph: "@seowonenc.co.kr lang", km: "តែ @seowonenc.co.kr ប៉ុណ្ណោះ",
+  id: "Hanya @seowonenc.co.kr", mn: "Зөвхөн @seowonenc.co.kr",
+  my: "@seowonenc.co.kr သာ", ne: "@seowonenc.co.kr मात्र",
+  bn: "শুধু @seowonenc.co.kr", kk: "Тек @seowonenc.co.kr",
+  ru: "Только @seowonenc.co.kr", jp: "@seowonenc.co.kr のみ",
+  fr: "@seowonenc.co.kr uniquement", es: "Solo @seowonenc.co.kr",
+  ar: "@seowonenc.co.kr فقط", hi: "केवल @seowonenc.co.kr",
+};
+
 function pickDefaultV3Role(roles: V3Role[]): V3Role | null {
   return V3_ROLE_PRIORITY.find((role) => roles.includes(role)) ?? null;
 }
@@ -255,11 +269,39 @@ function AuthContent() {
   const [adminEmail, setAdminEmail] = useState("");
   const [adminName, setAdminName] = useState("");
   const [adminNameReady, setAdminNameReady] = useState(false);
+  const setup = setupUI(lang || "en");
+  const [signupSites, setSignupSites] = useState<{id: string; name: string}[] | null>(null);
+  const [signupSite, setSignupSite] = useState("");
+  const [signupRole, setSignupRole] = useState<AdminSignupRole | "">("");
+  const rolePrompt = lang === "ko" ? "직급을 선택하세요" : setup.roleTitle;
+  const roleLabels = lang === "ko" ? V3_ROLE_LABELS : {
+    SITE_ADMIN: setup.site_manager, SAFETY_MANAGER: setup.safety_officer, VIEWER: "View only", HQ_ADMIN: setup.hq_officer,
+  };
+  const [reloadSites, setReloadSites] = useState(0);
+  useEffect(() => {
+    if (!adminSignupMode) return;
+    const controller = new AbortController();
+    setSignupSite("");
+    setSignupSites(null);
+    fetch("/api/auth/admin-signup", { cache: "no-store", signal: controller.signal })
+      .then(async res => {
+        if (!res.ok) throw new Error("signup_sites_failed");
+        const { sites } = await res.json();
+        if (!Array.isArray(sites)) throw new Error("signup_sites_failed");
+        if (!controller.signal.aborted) {
+          setSignupSites(sites.sort((a, b) => a.name.localeCompare(b.name, "ko", { numeric: true })));
+        }
+      })
+      .catch(() => { if (!controller.signal.aborted) setSignupSites([]); });
+    return () => controller.abort();
+  }, [adminSignupMode, reloadSites]);
   const signupIssues = adminSignupIssues({
     language: lang || "en", email: adminEmail, nameReady: adminNameReady, password,
     confirmation: passConfirm, emailLabel, confirmationLabel: t.passConfirm, mismatchLabel: t.noMatch,
   });
   const signupPasswordValid = password.length >= ADMIN_PASSWORD_MIN_LENGTH;
+  if (adminSignupMode && signupRole !== "HQ_ADMIN" && !signupSite) signupIssues.push(setup.sitePrompt);
+  if (adminSignupMode && !signupRole) signupIssues.push(rolePrompt);
 
   const [initials, setInitials] = useState("");
   // One input supports existing alphanumeric IDs and new six-digit birth-date IDs.
@@ -434,7 +476,7 @@ function AuthContent() {
   };
 
   const handleAdminSignup = async () => {
-    if (signupIssues.length > 0) {
+    if (!signupRole || signupIssues.length > 0) {
       setAuthFlash({ tone: "error", message: signupIssues[0] });
       return;
     }
@@ -444,6 +486,8 @@ function AuthContent() {
     const activeLang = lang || "ko";
     try {
       const signup = await adminSignupV3({
+        siteId: signupSite,
+        siteRole: signupRole,
         displayName: adminName,
         email: adminEmail,
         password,
@@ -798,19 +842,54 @@ function AuthContent() {
                     <h2 className="text-base font-black" style={{ color: "#93C5FD" }}>
                       {adminSignupMode ? t.doSignup : t.adminTitle}
                     </h2>
-                    <p className="text-xs text-slate-500 mt-0.5 leading-snug">{t.adminDesc}</p>
+                    <p className="text-xs text-slate-500 mt-0.5 leading-snug">{adminSignupMode && lang === "ko" ? "직급을 선택하고 가입을 신청하세요. 승인 후 로그인할 수 있습니다." : t.adminDesc}</p>
                   </div>
                 </div>
 
                 {/* Email */}
                 <div style={fieldBox}>
-                  <input type="email" aria-label={emailLabel} placeholder={emailLabel} value={adminEmail}
+                  <input type="email" aria-label={emailLabel} value={adminEmail}
+                    placeholder={adminSignupMode ? SIGNUP_EMAIL_HINTS[lang] ?? SIGNUP_EMAIL_HINTS.en : emailLabel}
                     onChange={e => setAdminEmail(e.target.value)}
                     className="block w-full box-border border-0 bg-transparent text-white text-sm placeholder-slate-700 outline-none px-4 py-3.5" />
                 </div>
 
                 {/* Password */}
                 {adminSignupMode && <EnglishNameField language={lang || "ko"} value={adminName} onChange={setAdminName} onReadyChange={setAdminNameReady} />}
+                {adminSignupMode && (
+                  <div className="space-y-1.5">
+                    <label className="block px-1 pt-2 text-xs font-bold text-slate-700" htmlFor="signup-role">
+                      {lang === "ko" ? "직급" : setup.roleTitle} *
+                    </label>
+                    <select id="signup-role" required value={signupRole} style={fieldBox}
+                      className="block min-h-12 w-full px-4 text-sm text-slate-800"
+                      disabled={loading} onChange={e => setSignupRole(ADMIN_SIGNUP_ROLES.find(role => role === e.target.value) ?? "")}>
+                      <option value="" disabled>{rolePrompt}</option>
+                      {ADMIN_SIGNUP_ROLES.map(role => <option key={role} value={role}>{roleLabels[role]}</option>)}
+                    </select>
+                    {signupRole === "HQ_ADMIN" ? (
+                      <p className="px-1 text-xs leading-relaxed text-slate-600">
+                        {lang === "ko" ? "본사 관리자는 승인 후 모든 현장을 관리합니다." : "Head office administrators manage all sites after approval."}
+                      </p>
+                    ) : (
+                      <>
+                        <label className="block px-1 text-xs font-bold text-slate-700" htmlFor="signup-site">{setup.selectSite}</label>
+                        <select id="signup-site" required value={signupSite} style={fieldBox}
+                          className="block min-h-12 w-full min-w-0 truncate px-4 text-sm text-slate-800 disabled:opacity-60"
+                          disabled={loading || !signupSites?.length} onChange={e => setSignupSite(e.target.value)}>
+                          <option value="" disabled>{signupSites === null ? "…" : setup.sitePrompt}</option>
+                          {signupSites?.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
+                        </select>
+                        {signupSites?.length === 0 && (
+                          <button type="button" className="min-h-11 px-1 text-left text-sm text-blue-700 underline"
+                            onClick={() => setReloadSites(n => n + 1)}>
+                            {lang === "ko" ? "선택 가능한 현장이 없습니다. 다시 불러오기" : "No sites available. Reload sites"}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
                 <div className="space-y-2">
                 <div style={fieldBox}>
                   <input type="password" aria-label={t.pass} placeholder={t.pass} value={password}
@@ -887,7 +966,7 @@ function AuthContent() {
                   {loading ? <Spinner /> : adminSignupMode ? t.doSignup : t.doLogin}
                 </button>
 
-                <button onClick={() => { setAdminSignupMode(v => !v); setPassConfirm(""); setBackupEmail(""); }}
+                <button onClick={() => { setAdminSignupMode(v => !v); setSignupRole(""); setPassConfirm(""); setBackupEmail(""); setAuthFlash(null); }}
                   className="min-h-11 px-3 text-xs font-semibold text-center text-blue-400 hover:text-blue-300 transition-colors">
                   {adminSignupMode ? t.adminLoginLink : t.adminSignupLink}
                 </button>

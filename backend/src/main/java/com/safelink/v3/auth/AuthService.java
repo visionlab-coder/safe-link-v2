@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -21,6 +21,18 @@ public class AuthService {
     private final UserAccountRepository users;
     private final PasswordEncoder passwordEncoder;
     private final AuditService audit;
+
+    @org.springframework.beans.factory.annotation.Value("${safe-link.admin-signup.organization-id:${safe-link.hiinfo.organization-id:0}}")
+    private long signupOrganizationId;
+
+    private long signupOrganization() {
+        // Existing single-company installations use organization 1 without ERP configuration.
+        return signupOrganizationId > 0 ? signupOrganizationId : 1L;
+    }
+
+    public List<UserAccountRepository.SignupSite> adminSignupSites() {
+        return users.adminSignupSites(signupOrganization());
+    }
 
     public AuthService(UserAccountRepository users, PasswordEncoder passwordEncoder, AuditService audit) {
         this.users = users;
@@ -59,15 +71,27 @@ public class AuthService {
         String rawPassword,
         String displayName,
         String preferredLanguage,
+        String siteRole,
+        Long siteId,
         String ipAddress
     ) {
         String normalizedEmail = normalizeEmail(email);
-        if (!normalizedEmail.endsWith("@" + ADMIN_SIGNUP_DOMAIN)) {
+        if (!normalizedEmail.endsWith("@" + ADMIN_SIGNUP_DOMAIN) || normalizedEmail.indexOf('@') < 1
+                || normalizedEmail.indexOf('@') != normalizedEmail.lastIndexOf('@')) {
             audit.record(null, null, "auth.admin_signup", "user", normalizedEmail, "DENIED", "domain_not_allowed", Map.of("ip", ipAddress));
             throw new IllegalArgumentException("domain_not_allowed");
         }
         if (rawPassword == null || rawPassword.length() < ADMIN_SIGNUP_PASSWORD_MIN_LENGTH) {
             throw new IllegalArgumentException("password_min_length");
+        }
+        Role role = Role.parse(siteRole);
+        if (role == Role.HQ_ADMIN) {
+            if (siteId != null) throw new IllegalArgumentException("signup_site_unavailable");
+        } else {
+            if (role != Role.SITE_ADMIN && role != Role.SAFETY_MANAGER && role != Role.VIEWER) {
+                throw new IllegalArgumentException("signup_role_invalid");
+            }
+            if (siteId == null) throw new IllegalArgumentException("signup_site_unavailable");
         }
         if (users.findByEmail(normalizedEmail).isPresent()) {
             audit.record(null, null, "auth.admin_signup", "user", normalizedEmail, "DENIED", "email_already_registered", Map.of("ip", ipAddress));
@@ -77,36 +101,24 @@ public class AuthService {
         String resolvedDisplayName = EnglishName.require(displayName);
         String resolvedLanguage = resolvePreferredLanguage(preferredLanguage);
         String passwordHash = passwordEncoder.encode(rawPassword);
-
+        if (siteId != null) users.requireAdminSignupSite(signupOrganization(), siteId);
+        UserAccount created;
         try {
-            var account = users.createPendingAdminSignupAccount(
+            created = users.createPendingAdminSignupAccount(
                 normalizedEmail,
                 resolvedDisplayName,
                 resolvedLanguage,
                 passwordHash
             );
-            audit.record(
-                account.id(),
-                null,
-                "auth.admin_signup",
-                "user",
-                String.valueOf(account.id()),
-                "ALLOWED",
-                "pending_approval",
-                Map.of("ip", ipAddress, "requestedRole", Role.SITE_ADMIN.name())
-            );
-            return new PendingAdminSignup(
-                account.id(),
-                account.email(),
-                account.displayName(),
-                account.preferredLanguage(),
-                account.accountStatus(),
-                true
-            );
-        } catch (DataIntegrityViolationException e) {
+        } catch (DuplicateKeyException e) {
             audit.record(null, null, "auth.admin_signup", "user", normalizedEmail, "DENIED", "email_already_registered", Map.of("ip", ipAddress));
             throw new UserAlreadyExistsException("email_already_registered");
         }
+        // This is an application, not a grant. Only the approval endpoint writes roles and memberships.
+        audit.record(created.id(), siteId, "auth.admin_signup", "user", String.valueOf(created.id()),
+            "ALLOWED", "pending_approval", Map.of("ip", ipAddress, "signupRole", role.name()));
+        return new PendingAdminSignup(created.id(), created.email(), created.displayName(),
+            created.preferredLanguage(), created.accountStatus(), true);
     }
 
     @Transactional

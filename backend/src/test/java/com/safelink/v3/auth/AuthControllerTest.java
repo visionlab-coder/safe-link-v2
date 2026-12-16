@@ -64,6 +64,7 @@ class AuthControllerTest {
             eq("password1234"),
             eq("Admin"),
             eq("ko"),
+            eq("VIEWER"), eq(2L),
             any()
         )).thenReturn(signup);
 
@@ -74,7 +75,7 @@ class AuthControllerTest {
                 "email", "admin@seowonenc.co.kr",
                 "password", "password1234",
                 "display_name", "Admin",
-                "preferred_lang", "ko"
+                "preferred_lang", "ko", "site_role", "VIEWER", "site_id", "2"
             ),
             request
         );
@@ -90,6 +91,7 @@ class AuthControllerTest {
             eq("password1234"),
             eq("Admin"),
             eq("ko"),
+            eq("VIEWER"), eq(2L),
             any()
         );
     }

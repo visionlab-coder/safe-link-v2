@@ -52,8 +52,9 @@ export default function DownloadPage() {
               <h3 className="mb-2 font-bold text-blue-800">관리자 가입</h3>
               <ol className="list-decimal space-y-2 pl-5">
                 <li>앱에서 언어를 선택하고 <strong>관리자 → 가입하기</strong>를 누릅니다.</li>
-                <li><strong>회사 이메일(@seowonenc.co.kr), 비밀번호, 비밀번호 확인</strong>을 입력해 신청합니다.</li>
-                <li><strong>승인 후</strong> 신청한 이메일과 비밀번호로 로그인합니다.</li>
+                <li>회사 이메일(@seowonenc.co.kr)과 영문 이름을 입력하고 이름을 확인합니다.</li>
+                <li>현장 관리자·안전 관리자·조회 전용은 소속 현장을 선택합니다. 본사 관리자는 현장 선택 없이 전역 권한을 신청합니다.</li>
+                <li>비밀번호를 두 번 입력하고 <strong>가입하기</strong>를 누릅니다. 승인 후 로그인할 수 있습니다.</li>
               </ol>
             </div>
           </div>

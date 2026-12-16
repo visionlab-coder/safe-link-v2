@@ -10,6 +10,10 @@ export const V3_ROLES = [
 
 export type V3Role = (typeof V3_ROLES)[number];
 
+// Requested role only. The server grants permissions on approval.
+export const ADMIN_SIGNUP_ROLES = ["SITE_ADMIN", "SAFETY_MANAGER", "VIEWER", "HQ_ADMIN"] as const satisfies readonly V3Role[];
+export type AdminSignupRole = (typeof ADMIN_SIGNUP_ROLES)[number];
+
 export const V3_ROLE_LABELS: Record<V3Role, string> = {
   ROOT: "최상위 운영자",
   HQ_ADMIN: "본사 관리자",

@@ -1,4 +1,4 @@
-import type { V3Role } from "./v3-role-contract";
+import type { AdminSignupRole, V3Role } from "./v3-role-contract";
 
 export type V3CurrentUser = {
   id: number;
@@ -65,6 +65,8 @@ export async function loginV3(email: string, password: string): Promise<V3Curren
 }
 
 export async function adminSignupV3(input: {
+  siteId: string;
+  siteRole: AdminSignupRole;
   email: string;
   password: string;
   preferredLang: string;
@@ -77,6 +79,8 @@ export async function adminSignupV3(input: {
     body: JSON.stringify({
       email: input.email,
       password: input.password,
+      ...(input.siteRole === "HQ_ADMIN" ? {} : { site_id: input.siteId }),
+      site_role: input.siteRole,
       preferred_lang: input.preferredLang,
       ...(input.displayName ? { display_name: input.displayName } : {}),
     }),

@@ -78,6 +78,7 @@ public class SecurityConfig {
             .requestMatchers(HttpMethod.GET, "/api/v1/auth/csrf").permitAll()
             .requestMatchers(HttpMethod.POST, "/api/v1/auth/login").permitAll()
             .requestMatchers(HttpMethod.POST, "/api/v1/auth/admin-signup").permitAll()
+            .requestMatchers(HttpMethod.GET, "/api/v1/auth/admin-signup/sites").permitAll()
             .requestMatchers(HttpMethod.POST, "/api/v1/auth/temporary-worker").permitAll()
             .requestMatchers(HttpMethod.POST, "/api/v1/auth/romanize-name").permitAll()
             .requestMatchers(HttpMethod.POST, "/api/v1/auth/worker-quick-login").permitAll()

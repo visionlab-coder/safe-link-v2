@@ -6,7 +6,10 @@ try {
   const context=await browser.newContext({viewport:{width:390,height:844}});
   const page=await context.newPage();
   let signupRequests=0;
-  await page.route('**/api/auth/admin-signup',route=>{signupRequests++;return route.abort();});
+  await page.route('**/api/auth/admin-signup',route=>{
+    if (route.request().method()==="GET") return route.fulfill({json:{sites:[{id:"2",name:"테스트 현장"}]}});
+    signupRequests++;return route.abort();
+  });
   await page.goto(base+'/auth?lang=ko&role=admin');
   await page.getByRole('button',{name:'처음이신가요? 가입하기',exact:true}).click();
   const submit=page.getByRole('button',{name:'가입하기',exact:true});
@@ -27,6 +30,9 @@ try {
   await page.getByText('비밀번호가 일치하지 않습니다.',{exact:true}).waitFor();
   assert.equal(await submit.isDisabled(),true);
   await confirm.fill('1234567890');
+  assert.equal(await submit.isDisabled(),true);
+  await page.selectOption('#signup-site','2');
+  await page.selectOption('#signup-role','SITE_ADMIN');
   await page.waitForFunction(()=>!document.querySelector('#admin-signup-requirements'));
   assert.equal(await submit.isEnabled(),true);
   assert.equal(await page.locator('#admin-password-hint').isVisible(),true);

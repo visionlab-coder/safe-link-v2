@@ -38,14 +38,11 @@ public class AdminAccountController {
     @GetMapping("/pending")
     public PendingAdminAccountsResponse pending(@AuthenticationPrincipal SessionPrincipal actor) {
         requireApprovalAuthority(actor, null, Role.SITE_ADMIN);
-        return new PendingAdminAccountsResponse(
-            users.findPendingAdminSignupAccounts().stream()
-                .map(PendingAdminAccount::from)
-                .toList()
-        );
+        return new PendingAdminAccountsResponse(users.findPendingAdminSignupAccounts());
     }
 
     @PostMapping("/{userId}/approve")
+    @org.springframework.transaction.annotation.Transactional
     public ApprovedAdminAccount approve(
         @AuthenticationPrincipal SessionPrincipal actor,
         @PathVariable Long userId,
@@ -58,6 +55,7 @@ public class AdminAccountController {
             throw new IllegalArgumentException("unsupported_admin_approval_role");
         }
         Long siteId = request.targetSiteId();
+        if (role == Role.HQ_ADMIN && siteId != null) throw new IllegalArgumentException("global_role_has_no_site");
         if (!role.hasGlobalSiteScope() && siteId == null) {
             throw new IllegalArgumentException("target_site_id_required");
         }
@@ -157,12 +155,7 @@ public class AdminAccountController {
     }
 
     public record ApproveAdminAccountRequest(@JsonProperty("target_role") String targetRole, @JsonProperty("target_site_id") Long targetSiteId) {}
-    public record PendingAdminAccountsResponse(List<PendingAdminAccount> accounts) {}
-    public record PendingAdminAccount(Long id, String email, String displayName, String preferredLanguage, String accountStatus) {
-        static PendingAdminAccount from(UserAccount account) {
-            return new PendingAdminAccount(account.id(), account.email(), account.displayName(), account.preferredLanguage(), account.accountStatus());
-        }
-    }
+    public record PendingAdminAccountsResponse(List<UserAccountRepository.PendingSignup> accounts) {}
     public record ApprovedAdminAccount(Long id, String email, String displayName, String preferredLanguage, List<String> roles, List<Long> siteIds) {
         static ApprovedAdminAccount from(UserAccount account) {
             return new ApprovedAdminAccount(

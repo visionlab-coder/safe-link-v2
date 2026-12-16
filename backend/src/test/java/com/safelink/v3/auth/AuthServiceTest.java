@@ -158,7 +158,7 @@ class AuthServiceTest {
     }
 
     @Test
-    void directAdminSignupCreatesPendingApprovalRequest() {
+    void directAdminSignupRequestsSelectedSiteWithoutGrantingAccess() {
         var account = new UserAccount(
             21L,
             "admin@seowonenc.co.kr",
@@ -177,13 +177,16 @@ class AuthServiceTest {
             "password1234",
             "Admin",
             "ko",
+            "SITE_ADMIN", 9L,
             "127.0.0.1"
         );
 
         assertThat(signup.id()).isEqualTo(21L);
         assertThat(signup.accountStatus()).isEqualTo("PENDING");
         assertThat(signup.approvalRequired()).isTrue();
-        verify(audit).record(eq(21L), eq(null), eq("auth.admin_signup"), eq("user"), eq("21"), eq("ALLOWED"), eq("pending_approval"), any());
+        verify(users).requireAdminSignupSite(1L, 9L);
+        verify(users, org.mockito.Mockito.never()).approvePendingAdminAccount(any(), any(), any(), any());
+        verify(audit).record(eq(21L), eq(9L), eq("auth.admin_signup"), eq("user"), eq("21"), eq("ALLOWED"), eq("pending_approval"), any());
     }
 
     @Test
@@ -193,6 +196,7 @@ class AuthServiceTest {
             "password123",
             "Admin",
             "ko",
+            "SITE_ADMIN", 9L,
             "127.0.0.1"
         ))
             .isInstanceOf(IllegalArgumentException.class)
@@ -208,6 +212,7 @@ class AuthServiceTest {
             "pass12345",
             "Admin",
             "ko",
+            "SITE_ADMIN", 9L,
             "127.0.0.1"
         ))
             .isInstanceOf(IllegalArgumentException.class)
@@ -323,6 +328,7 @@ class AuthServiceTest {
             "password1234",
             "Admin",
             "ko",
+            "SITE_ADMIN", 9L,
             "127.0.0.1"
         ))
             .isInstanceOf(AuthService.UserAlreadyExistsException.class)
